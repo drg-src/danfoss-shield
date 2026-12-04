@@ -19,10 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04]
-        python-version: ["3.9", "3.12", "3.13", "3.14"]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
         include:
-          - os: windows-latest
+          - os: ubuntu-24.04
+            python-version: "3.14"
+          - os: windows-2022
             python-version: "3.13"
+          - os: windows-2022
+            python-version: "3.14"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,4 +36,43 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run test suite (stdlib only, no root, firewall layer mocked)
-        run: python tests/run_tests.py
+        run: python -W error tests/run_tests.py
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Compile, Python 3.9 syntax, tabs
+        run: |
+          python -W error -m compileall -q danfoss_shield.py tests/run_tests.py tools/make_release.py
+          python -c "import ast, pathlib; [ast.parse(pathlib.Path(f).read_text(encoding='utf-8'), f, feature_version=(3, 9)) for f in ('danfoss_shield.py', 'tests/run_tests.py', 'tools/make_release.py')]"
+          python -m tabnanny danfoss_shield.py tests/run_tests.py tools/make_release.py
+
+  release-check:
+    needs: [test, lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Print the tree id of the tested commit
+        run: git rev-parse 'HEAD^{tree}'
+      - name: Build the release assets and print their hashes
+        run: python tools/make_release.py
+      - name: Build again and compare
+        run: python tools/make_release.py --check
+      - name: Verify the checksum file
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
